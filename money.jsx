@@ -122,7 +122,7 @@
       ],
       snapshots: [], // [{ id, date: "YYYY-MM-DD", balances: { [accountId]: number } }]
       efRungs: [3, 6, 12, 18, 24],
-      sync: { super: true, outside: true, saving: true, spending: true },
+      sync: { super: true, outside: true, cash: true, saving: true, cashSaving: true, spending: true },
       lastSync: null,
     };
 
@@ -159,13 +159,15 @@
 
     // ─── Pure calculations (kept outside the component so they're testable) ───
     function snapshotTotals(accounts, snap) {
-      const t = { super: 0, invest: 0, cash: 0, property: 0, other: 0, loan: 0, fireOutside: 0, ef: 0 };
+      const t = { super: 0, invest: 0, cash: 0, property: 0, other: 0, loan: 0, fireOutside: 0, fireCash: 0, ef: 0 };
       if (snap) {
         for (const a of accounts) {
           const v = num(snap.balances[a.id]);
           if (!(a.cat in t)) continue;
           t[a.cat] += v;
           if (a.fire && a.cat !== "super" && a.cat !== "loan") t.fireOutside += v;
+          // Cash / offset not already counted as invested outside-super → FIRE's cash pool.
+          else if (a.cat === "cash") t.fireCash += v;
           if (a.ef && a.cat !== "loan") t.ef += v;
         }
       }
@@ -183,6 +185,9 @@
       const unallocated = surplus - bucketsM;
       const savingRate = incomeM > 0 ? surplus / incomeM : 0;
       const fireSavingM = sum(data.buckets.filter(b => b.fire).map(b => num(b.amount)));
+      // Non-FIRE allocations that build cash (offset / emergency fund / savings) → FIRE's monthly cash saving.
+      const isCashBucket = (b) => !b.fire && /offset|cash|emergency|saving/i.test(b.label || "");
+      const cashSavingM = sum(data.buckets.filter(isCashBucket).map(b => num(b.amount)));
 
       const groups = [];
       for (const e of data.expenses) if (!groups.includes(e.group)) groups.push(e.group);
@@ -204,7 +209,7 @@
       const runway = expM > 0 ? now.ef / expM : 0;
 
       return {
-        incomeM, expM, retireSpendM, bucketsM, surplus, unallocated, savingRate, fireSavingM,
+        incomeM, expM, retireSpendM, bucketsM, surplus, unallocated, savingRate, fireSavingM, cashSavingM,
         groups, groupTotals, snaps, latest, prev, now, before, sinceLast, runway,
       };
     }
@@ -216,8 +221,12 @@
           note: "Super accounts at last check-in", needsSnap: true },
         { key: "outside", label: "Outside-super balance", field: "outsideBalance", value: Math.round(m.now.fireOutside),
           note: "Accounts marked “FIRE”", needsSnap: true },
+        { key: "cash", label: "Cash / offset balance", field: "cashBalance", value: Math.round(m.now.fireCash),
+          note: "Cash / offset accounts not marked “FIRE”", needsSnap: true },
         { key: "saving", label: "Monthly outside saving", field: "monthlySaving", value: Math.round(m.fireSavingM),
           note: "Allocations marked “FIRE”" },
+        { key: "cashSaving", label: "Monthly cash / offset saving", field: "monthlyCashSaving", value: Math.round(m.cashSavingM || 0),
+          note: "Non-FIRE allocations named offset / cash / emergency / saving" },
         { key: "spending", label: "Annual spending (today's $)", field: "annualSpending", value: Math.round(m.retireSpendM * 12),
           note: "Expenses marked “in retirement” × 12" },
       ].map(r => ({ ...r, available: !r.needsSnap || !!m.latest, current: num(fireInputs[r.field]) }));
@@ -418,7 +427,7 @@
 
       const swr = num(fireInputs.swr) || 4;
       const fireNumber = (retireSpendM * 12) / (swr / 100);
-      const firePortfolio = now.super + now.fireOutside;
+      const firePortfolio = now.super + now.fireOutside + now.fireCash;
 
       // ─── Allocation bar segments (share of take-home income) ───
       const segments = [

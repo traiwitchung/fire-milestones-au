@@ -93,11 +93,11 @@
     // FIRE ← home loan
     const moneyLoanBal = now.loan;
     if (loan && loan.main.payoffISO && !loan.fireSynced) todos.push({
-      text: `FIRE's mortgage is out of date — Home loan says ${fmtFull(loan.repayMonthly)}/mo until age ${loan.payoffAge}.`,
+      text: `FIRE's mortgage is out of date — Home loan says ${fmtFull(loan.repayMonthly)}/mo until age ${loan.payoffAge} at ${num(loanInputs && loanInputs.ratePct)}% (also the rate your offset cash earns).`,
       action: "Update FIRE",
       run: () => {
         let f = {}; try { f = JSON.parse(localStorage.getItem("fire-calc-au-inputs") || "{}"); } catch {}
-        try { localStorage.setItem("fire-calc-au-inputs", JSON.stringify({ ...f, mortgageRepayment: Math.round(loan.repayMonthly), mortgagePayoffAge: loan.payoffAge })); } catch {}
+        try { localStorage.setItem("fire-calc-au-inputs", JSON.stringify({ ...f, mortgageRepayment: Math.round(loan.repayMonthly), mortgagePayoffAge: loan.payoffAge, cashRate: num(loanInputs && loanInputs.ratePct) })); } catch {}
         refresh("FIRE now includes your mortgage.");
       },
     });
@@ -126,7 +126,7 @@
 
     // ─── FIRE summary ───
     const yearOf = (age) => age == null ? null : new Date().getFullYear() + (age - fireIn.currentAge);
-    const portfolio = num(fireIn.superBalance) + num(fireIn.outsideBalance);
+    const portfolio = num(fireIn.superBalance) + num(fireIn.outsideBalance) + num(fireIn.cashBalance);
     const fireP = fire.fireNumber > 0 ? portfolio / fire.fireNumber : 0;
     const msLine = (label, ms, color) => (
       <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginTop: 4 }}>

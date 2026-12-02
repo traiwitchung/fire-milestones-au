@@ -254,6 +254,9 @@
       // Optional mortgage (set from the Home loan page): monthly repayment in nominal $,
       // paid until this age. 0 = no mortgage modelled.
       mortgageRepayment: 0, mortgagePayoffAge: 0,
+      // Cash / offset: a separate pool outside super. Grows at cashRate (nominal; for an offset
+      // account use the mortgage rate), topped up monthly while working, spent first (no CGT).
+      cashBalance: 0, cashRate: 5, monthlyCashSaving: 0,
     };
     const MS_DEFAULTS = {
       coastJobIncome: 50000,
@@ -300,7 +303,10 @@
         ["Target Retirement Age", inputs.targetRetireAge],
         ["Preservation Age", inputs.preservationAge],
         ["Super Balance", inputs.superBalance],
-        ["Outside-Super Balance", inputs.outsideBalance],
+        ["Outside-Super Balance (invested)", inputs.outsideBalance],
+        ["Cash / Offset Balance", inputs.cashBalance || 0],
+        ["Cash / Offset Rate (%)", inputs.cashRate],
+        ["Monthly Cash Saving", inputs.monthlyCashSaving || 0],
         ["Annual Salary", inputs.annualSalary],
         ["Voluntary Super (monthly)", inputs.voluntarySuper],
         ["Monthly Saving", inputs.monthlySaving],
@@ -327,12 +333,12 @@
       ws1["!cols"] = [{ wch: 35 }, { wch: 22 }];
       XLSX.utils.book_append_sheet(wb, ws1, "Summary");
 
-      const headers = ["Age", "Year", "Super", "Outside", "Total", "FIRE Number"];
-      const rows = results.projection.map(d => [d.age, d.year, d.super, d.outside, d.total, results.fireNumber]);
+      const headers = ["Age", "Year", "Super", "Outside (invested)", "Cash / offset", "Total", "FIRE Number"];
+      const rows = results.projection.map(d => [d.age, d.year, d.super, d.outside, d.cash, d.total, results.fireNumber]);
       const ws2 = XLSX.utils.aoa_to_sheet([headers, ...rows]);
       ws2["!cols"] = headers.map(() => ({ wch: 14 }));
       for (let r = 1; r <= rows.length; r++) {
-        for (let c = 2; c <= 5; c++) {
+        for (let c = 2; c <= 6; c++) {
           const cell = XLSX.utils.encode_cell({ r, c });
           if (ws2[cell]) ws2[cell].z = '"$"#,##0';
         }
@@ -342,8 +348,8 @@
     }
 
     function exportToCSV(results) {
-      const h = "Age,Year,Super,Outside,Total\n";
-      const r = results.projection.map(d => `${d.age},${d.year},${d.super},${d.outside},${d.total}`).join("\n");
+      const h = "Age,Year,Super,Outside,Cash,Total\n";
+      const r = results.projection.map(d => `${d.age},${d.year},${d.super},${d.outside},${d.cash},${d.total}`).join("\n");
       const blob = new Blob([h + r], { type: "text/csv" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -380,6 +386,9 @@
       const [realizedGainShare, setRealizedGainShare] = useState(fireSaved.realizedGainShare);
       const [mortgageRepayment, setMortgageRepayment] = useState(fireSaved.mortgageRepayment || 0);
       const [mortgagePayoffAge, setMortgagePayoffAge] = useState(fireSaved.mortgagePayoffAge || 0);
+      const [cashBalance, setCashBalance] = useState(fireSaved.cashBalance || 0);
+      const [cashRate, setCashRate] = useState(fireSaved.cashRate ?? FIRE_DEFAULTS.cashRate);
+      const [monthlyCashSaving, setMonthlyCashSaving] = useState(fireSaved.monthlyCashSaving || 0);
 
       // Milestone-specific
       const [coastJobIncome, setCoastJobIncome] = useState(msSaved.coastJobIncome);
@@ -410,6 +419,7 @@
         superEarningsTax, annualSpending, salaryGrowthRate,
         minCgtRate, realizedGainShare,
         mortgageRepayment, mortgagePayoffAge,
+        cashBalance, cashRate, monthlyCashSaving,
       };
       const msInputs = { coastJobIncome, baristaIncome, coastStartAge, purchases };
       const fireRef = useRef(fireInputs); fireRef.current = fireInputs;
@@ -451,6 +461,7 @@
         coastJobIncome, baristaIncome, coastStartAge, purchases,
         minCgtRate, realizedGainShare,
         mortgageRepayment, mortgagePayoffAge,
+        cashBalance, cashRate, monthlyCashSaving,
       }), [
         currentAge, targetRetireAge, preservationAge,
         superBalance, outsideBalance,
@@ -459,6 +470,7 @@
         coastJobIncome, baristaIncome, coastStartAge, purchases,
         minCgtRate, realizedGainShare,
         mortgageRepayment, mortgagePayoffAge,
+        cashBalance, cashRate, monthlyCashSaving,
       ]);
 
       // Effective CGT drag on any outside-super withdrawal:
@@ -473,13 +485,15 @@
       const takeHome = annualSalary - superSacrifice - calcIncomeTax(Math.max(0, annualSalary - superSacrifice));
       const mortgageNow = results.mortOn ? mortgageRepayment * 12 : 0;
       const cashflowShort = annualSalary > 0
-        ? Math.max(0, annualSpending + mortgageNow + monthlySaving * 12 - takeHome) : 0;
+        ? Math.max(0, annualSpending + mortgageNow + (monthlySaving + monthlyCashSaving) * 12 - takeHome) : 0;
+      // Everything counted toward FIRE today: super + invested outside + cash/offset.
+      const portfolioNow = superBalance + outsideBalance + cashBalance;
 
       const [chartEndAge, setChartEndAge] = useState(Math.min(75, targetRetireAge + 15));
       const [projectionMode, setProjectionMode] = useState("full");
 
       const currentYear = new Date().getFullYear();
-      const annualInvesting = monthlySaving * 12 + voluntarySuper * 12;
+      const annualInvesting = (monthlySaving + monthlyCashSaving) * 12 + voluntarySuper * 12;
 
       // Pick the active projection. If the chosen mode's milestone isn't reached,
       // silently fall back to the full-FIRE projection (button is also disabled).
@@ -527,7 +541,13 @@
               </Section>
               <Section title="Balances">
               <SliderInput label="Super Balance" value={superBalance} onChange={setSuperBalance} min={0} max={2000000} step={5000} format="currency" />
-              <SliderInput label="Outside-Super" value={outsideBalance} onChange={setOutsideBalance} min={0} max={2000000} step={5000} format="currency" />
+              <SliderInput label="Outside-Super (invested)" value={outsideBalance} onChange={setOutsideBalance} min={0} max={2000000} step={5000} format="currency" />
+              <SliderInput label="Cash / Offset" value={cashBalance} onChange={setCashBalance} min={0} max={1000000} step={1000} format="currency" noMaxClamp
+                helpText="Offset or savings cash you'd use toward FIRE. Spent first in the bridge years (no CGT). Leave out any emergency buffer you'd never touch." />
+              {cashBalance > 0 || monthlyCashSaving > 0 ? (
+                <SliderInput label="Cash / Offset Rate" value={cashRate} onChange={setCashRate} min={0} max={9} step={0.25} format="percent"
+                  helpText="Nominal. For an offset, use your mortgage rate — each $ saves that much interest, tax-free. For a savings account, use the after-tax rate." />
+              ) : null}
 
               </Section>
               <Section title="Income & Saving">
@@ -535,7 +555,10 @@
               <SliderInput label="Real Salary Growth" value={salaryGrowthRate} onChange={setSalaryGrowthRate} min={0} max={5} step={0.25} format="percent"
                 helpText="Growth above inflation (promotions, career progression). Coast/barista incomes stay flat." />
               <SliderInput label="Voluntary Super (monthly)" value={voluntarySuper} onChange={setVoluntarySuper} min={0} max={5000} step={50} format="currency" />
-              <SliderInput label="Monthly Outside Saving" value={monthlySaving} onChange={setMonthlySaving} min={0} max={15000} step={100} format="currency" />
+              <SliderInput label="Monthly Outside Saving" value={monthlySaving} onChange={setMonthlySaving} min={0} max={15000} step={100} format="currency"
+                helpText="Invested (ETFs etc.)" />
+              <SliderInput label="Monthly Cash / Offset Saving" value={monthlyCashSaving} onChange={setMonthlyCashSaving} min={0} max={10000} step={100} format="currency"
+                helpText="Added to the cash pool while working full-time." />
 
               </Section>
               <Section title="Spending">
@@ -702,10 +725,10 @@
                   )}
                 </div>
                 <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-                  <StatCard label="FIRE Progress" value={`${Math.min(999, Math.round((superBalance + outsideBalance) / results.fireNumber * 100))}%`}
+                  <StatCard label="FIRE Progress" value={`${Math.min(999, Math.round(portfolioNow / results.fireNumber * 100))}%`}
                     sub={`of ${fmt(results.fireNumber)} FIRE number`} color={T.accent}
-                    progress={(superBalance + outsideBalance) / results.fireNumber} />
-                  <StatCard label="Portfolio (invested)" value={fmt(superBalance + outsideBalance)} sub="super + outside" color={T.text} />
+                    progress={portfolioNow / results.fireNumber} />
+                  <StatCard label={cashBalance > 0 ? "Portfolio" : "Portfolio (invested)"} value={fmt(portfolioNow)} sub={cashBalance > 0 ? `super + outside + ${fmt(cashBalance)} cash` : "super + outside"} color={T.text} />
                   <StatCard label="Annual Spending" value={fmt(annualSpending)} sub={`${swr}% SWR target`} color={T.purple} />
                   <StatCard label="Annual Investing" value={fmt(annualInvesting)} sub="contributions/yr" color={T.teal} />
                   <StatCard label="Current Age" value={currentAge} sub={`target retire ${targetRetireAge}`} color={T.indigo} />
@@ -794,13 +817,13 @@
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr 1fr", gap: 12 }}>
                   <MilestoneCard milestone={results.coastRetire} pillBg={`${T.green}15`} pillBorder={`${T.green}40`} pillColor={T.green} currentYear={currentYear} currentAge={currentAge}
-                    currentPortfolio={superBalance + outsideBalance} active={projectionMode === "coast"}
+                    currentPortfolio={portfolioNow} active={projectionMode === "coast"}
                     selectable={results.coastRetire.atAge != null} onSelect={() => setProjectionMode("coast")} />
                   <MilestoneCard milestone={results.barista} pillBg={`${T.accent}15`} pillBorder={`${T.accent}40`} pillColor={T.accent} currentYear={currentYear} currentAge={currentAge}
-                    currentPortfolio={superBalance + outsideBalance} active={projectionMode === "barista"}
+                    currentPortfolio={portfolioNow} active={projectionMode === "barista"}
                     selectable={results.barista.atAge != null} onSelect={() => setProjectionMode("barista")} />
                   <MilestoneCard milestone={results.fullFire} pillBg={`${T.indigo}15`} pillBorder={`${T.indigo}40`} pillColor={T.indigo} currentYear={currentYear} currentAge={currentAge}
-                    currentPortfolio={superBalance + outsideBalance} active={projectionMode === "full"}
+                    currentPortfolio={portfolioNow} active={projectionMode === "full"}
                     selectable={true} onSelect={() => setProjectionMode("full")} />
                 </div>
               </div>
@@ -842,7 +865,7 @@
                       {results.fullFire.atAge != null ? fmt(results.fullFire.projectedPortfolio) : "—"}
                     </div>
                     <div style={{ fontSize: 11, color: T.textDim, marginTop: 2 }}>
-                      starting from {fmt(superBalance + outsideBalance)} today
+                      starting from {fmt(portfolioNow)} today
                     </div>
                   </div>
                 </div>
@@ -961,6 +984,10 @@
                         <stop offset="5%" stopColor="#818cf8" stopOpacity={0.6} />
                         <stop offset="95%" stopColor="#818cf8" stopOpacity={0.05} />
                       </linearGradient>
+                      <linearGradient id="msCashGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#4ade80" stopOpacity={0.55} />
+                        <stop offset="95%" stopColor="#4ade80" stopOpacity={0.05} />
+                      </linearGradient>
                       <linearGradient id="msOutsideGrad" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="5%" stopColor="#2dd4bf" stopOpacity={0.6} />
                         <stop offset="95%" stopColor="#2dd4bf" stopOpacity={0.05} />
@@ -970,6 +997,9 @@
                     <XAxis dataKey="age" tick={{ fontSize: 11, fill: T.textDim }} axisLine={{ stroke: "rgba(255,255,255,0.08)" }} tickLine={false} />
                     <YAxis tickFormatter={fmt} tick={{ fontSize: 11, fill: T.textDim }} axisLine={{ stroke: "rgba(255,255,255,0.08)" }} tickLine={false} width={70} />
                     <Tooltip content={<CustomTooltip />} />
+                    {(cashBalance > 0 || monthlyCashSaving > 0) && (
+                      <Area type="monotone" dataKey="cash" stackId="nw" stroke="#4ade80" fill="url(#msCashGrad)" strokeWidth={1.5} name="Cash / Offset" isAnimationActive={false} />
+                    )}
                     <Area type="monotone" dataKey="outside" stackId="nw" stroke="#2dd4bf" fill="url(#msOutsideGrad)" strokeWidth={1.5} name="Outside-Super" isAnimationActive={false} />
                     <Area type="monotone" dataKey="super" stackId="nw" stroke="#818cf8" fill="url(#msSuperGrad)" strokeWidth={1.5} name="Super" isAnimationActive={false} />
                     <Line type="monotone" dataKey="total" stroke={T.text} strokeWidth={2.5} dot={false} name="Total Portfolio" isAnimationActive={false} />
@@ -1053,7 +1083,7 @@
                 Contributions {fmt(annualInvesting)}/yr ·
                 Return {returnRate}% nominal ({results.realRetOut.toFixed(2)}% real outside, {results.realRetSuper.toFixed(2)}% real super) ·
                 Inflation {inflationRate}% ·
-                Starting portfolio {fmt(superBalance + outsideBalance)} ·
+                Starting portfolio {fmt(portfolioNow)}{cashBalance > 0 || monthlyCashSaving > 0 ? ` (incl. cash/offset at ${cashRate}% nominal, ${results.realRetCash.toFixed(2)}% real, spent first)` : ""} ·
                 FIRE number = spending ÷ {swr}% SWR ·
                 Coast FIRE uses portfolio + ongoing SG only (no voluntary contributions) ·
                 Income tax: 2026-27 brackets + LITO + Medicare levy (low-income shade-in) ·
@@ -1172,6 +1202,7 @@
         coastJobIncome, baristaIncome, coastStartAge, purchases,
         minCgtRate, realizedGainShare,
         mortgageRepayment, mortgagePayoffAge,
+        cashBalance = 0, cashRate = 0, monthlyCashSaving = 0,
       } = opts;
 
       const nomRet = returnRate / 100;
@@ -1192,6 +1223,25 @@
       const realRetSuperPension = (1 + nomRet) / (1 + infl) - 1;
       const annualOutsideSaving = monthlySaving * 12;
       const fireNumber = annualSpending / swrDec;
+
+      // ─── Outside-super = invested pool + cash pool ───
+      // Cash (offset / savings) grows at its own rate (for an offset, the mortgage rate it saves),
+      // is topped up by monthlyCashSaving while working full-time, and is spent FIRST in any
+      // drawdown — it has no CGT. Only the invested pool pays CGT when sold.
+      // Pools are { inv, cash }; inv < 0 after a draw means the money ran out.
+      const realRetCash = (1 + Math.max(0, cashRate || 0) / 100) / (1 + infl) - 1;
+      const annualCashSaving = Math.max(0, monthlyCashSaving || 0) * 12;
+      const pool = (inv, cash) => ({ inv, cash });
+      const tot = (o) => o.inv + o.cash;
+      const grow = (o) => pool(o.inv * (1 + realRetOut), o.cash * (1 + realRetCash));
+      const draw = (o, net) => {
+        if (!(net > 0)) return o;
+        const fromCash = Math.min(Math.max(0, o.cash), net);
+        return pool(o.inv - grossUp(net - fromCash), o.cash - fromCash);
+      };
+      const clamp = (o) => pool(Math.max(0, o.inv), Math.max(0, o.cash));
+      const saveYear = (o, c) => { const g = grow(o); return pool(g.inv + annualOutsideSaving + c.excessToOutside, g.cash + annualCashSaving); };
+      const outsideStart = pool(outsideBalance, Math.max(0, cashBalance || 0));
 
       // Real salary growth (above inflation). Whole sim runs in today's $, so this is
       // growth beyond CPI — promotions/career progression, not indexation.
@@ -1261,40 +1311,37 @@
         let s = sNow, o = oNow;
         // Coast phase
         for (let a = age; a < retireAge; a++) {
-          const purchase = purchaseRealAtAge(a);
-          if (purchase > 0) o = o - grossUp(purchase);
-          if (o < 0) return false;
+          o = draw(o, purchaseRealAtAge(a));
+          if (o.inv < 0) return false;
           s = s * (1 + realRetSuper) + coastJobNetSuper;
-          o = o * (1 + realRetOut) - grossUp(coastGapAt(a));
-          if (o < 0) return false;
+          o = draw(grow(o), coastGapAt(a));
+          if (o.inv < 0) return false;
         }
         if (retireAge >= preservationAge) {
-          return (s + o) >= fireNumber + mortPVFrom(retireAge);
+          return (s + tot(o)) >= fireNumber + mortPVFrom(retireAge);
         }
         // Bridge phase: outside funds full spending until preservation
         for (let a = retireAge; a < preservationAge; a++) {
-          const purchase = purchaseRealAtAge(a);
-          if (purchase > 0) o = o - grossUp(purchase);
-          if (o < 0) return false;
+          o = draw(o, purchaseRealAtAge(a));
+          if (o.inv < 0) return false;
           s = s * (1 + realRetSuper);
-          o = o * (1 + realRetOut) - grossUp(annualSpending + mortAt(a));
-          if (o < 0) return false;
+          o = draw(grow(o), annualSpending + mortAt(a));
+          if (o.inv < 0) return false;
         }
-        return (s + o) >= fireNumber + mortPVFrom(preservationAge);
+        return (s + tot(o)) >= fireNumber + mortPVFrom(preservationAge);
       };
 
       // ─── Find Coast FIRE age (with given retireAge target) ───
       const findCoastAge = (retireAge) => {
-        let sS = superBalance, sO = outsideBalance;
+        let sS = superBalance, sO = outsideStart;
         for (let age = currentAge; age <= 100; age++) {
           if (age > retireAge) return null;
           if (canCoastAt(age, sS, sO, retireAge)) return age;
           // Save another year (full saving phase, NOT coasting yet)
-          const purchase = purchaseRealAtAge(age);
-          if (purchase > 0) sO = Math.max(0, sO - grossUp(purchase));
+          sO = clamp(draw(sO, purchaseRealAtAge(age)));
           const c = calcYearContribs(salaryAtAge(age), sg, voluntarySuper, cap);
           sS = sS * (1 + realRetSuper) + c.netSuperContrib;
-          sO = sO * (1 + realRetOut) + annualOutsideSaving + c.excessToOutside;
+          sO = saveYear(sO, c);
         }
         return null;
       };
@@ -1321,24 +1368,22 @@
       // Simulate the full plan for a given downshift age. Returns the (super, outside)
       // pair at targetRetireAge if no negative balances along the way; null otherwise.
       const simulateBaristaPath = (downshiftAge) => {
-        let s = superBalance, o = outsideBalance;
+        let s = superBalance, o = outsideStart;
         // Phase 1: full-time work, currentAge → downshiftAge − 1
         for (let age = currentAge; age < downshiftAge; age++) {
-          const purchase = purchaseRealAtAge(age);
-          if (purchase > 0) o = o - grossUp(purchase);
-          if (o < 0) return null;
+          o = draw(o, purchaseRealAtAge(age));
+          if (o.inv < 0) return null;
           const c = calcYearContribs(salaryAtAge(age), sg, voluntarySuper, cap);
           s = s * (1 + realRetSuper) + c.netSuperContrib;
-          o = o * (1 + realRetOut) + annualOutsideSaving + c.excessToOutside;
+          o = saveYear(o, c);
         }
         // Phase 2: barista, downshiftAge → targetRetireAge − 1
         for (let age = downshiftAge; age < targetRetireAge; age++) {
-          const purchase = purchaseRealAtAge(age);
-          if (purchase > 0) o = o - grossUp(purchase);
-          if (o < 0) return null;
+          o = draw(o, purchaseRealAtAge(age));
+          if (o.inv < 0) return null;
           s = s * (1 + realRetSuper) + baristaSGContrib.netSuperContrib;
-          o = o * (1 + realRetOut) - grossUp(baristaGapAt(age));
-          if (o < 0) return null; // outside ran out during barista years
+          o = draw(grow(o), baristaGapAt(age));
+          if (o.inv < 0) return null; // outside ran out during barista years
         }
         return { s, o };
       };
@@ -1346,24 +1391,23 @@
       // Does a given (super, outside) pair at targetRetireAge survive full retirement?
       const survivesFullRetirement = (sAtRet, oAtRet) => {
         if (targetRetireAge >= preservationAge) {
-          return (sAtRet + oAtRet) * swrDec >= annualSpending + mortPVFrom(targetRetireAge) * swrDec;
+          return (sAtRet + tot(oAtRet)) * swrDec >= annualSpending + mortPVFrom(targetRetireAge) * swrDec;
         }
         // Bridge years: outside must fund spending until preservation
         let s = sAtRet, o = oAtRet;
         for (let age = targetRetireAge; age < preservationAge; age++) {
-          const purchase = purchaseRealAtAge(age);
-          if (purchase > 0) o = o - grossUp(purchase);
-          if (o < 0) return false;
+          o = draw(o, purchaseRealAtAge(age));
+          if (o.inv < 0) return false;
           s = s * (1 + realRetSuper);
-          o = o * (1 + realRetOut) - grossUp(annualSpending + mortAt(age));
-          if (o < 0) return false;
+          o = draw(grow(o), annualSpending + mortAt(age));
+          if (o.inv < 0) return false;
         }
         // At preservation, combined super + outside must support spending at SWR.
         // (Consistent with the Full FIRE test — outside-super is still accessible after
         // preservation, so it must count. Using super alone made Barista unreachable even
         // with a large barista income, since SG is capped at the concessional cap and the
         // income mostly builds OUTSIDE wealth.)
-        return (s + o) >= fireNumber + mortPVFrom(preservationAge);
+        return (s + tot(o)) >= fireNumber + mortPVFrom(preservationAge);
       };
 
       const findBaristaAge = () => {
@@ -1381,27 +1425,25 @@
       const canFullyRetireAt = (retireAge, sNow, oNow) => {
         let s = sNow, o = oNow;
         if (retireAge >= preservationAge) {
-          return (s + o) >= fireNumber + mortPVFrom(retireAge);
+          return (s + tot(o)) >= fireNumber + mortPVFrom(retireAge);
         }
         for (let a = retireAge; a < preservationAge; a++) {
-          const purchase = purchaseRealAtAge(a);
-          if (purchase > 0) o = o - grossUp(purchase);
-          if (o < 0) return false;
+          o = draw(o, purchaseRealAtAge(a));
+          if (o.inv < 0) return false;
           s = s * (1 + realRetSuper);
-          o = o * (1 + realRetOut) - grossUp(annualSpending + mortAt(a));
-          if (o < 0) return false;
+          o = draw(grow(o), annualSpending + mortAt(a));
+          if (o.inv < 0) return false;
         }
-        return (s + o) >= fireNumber + mortPVFrom(preservationAge);
+        return (s + tot(o)) >= fireNumber + mortPVFrom(preservationAge);
       };
       const findFullFireAge = () => {
-        let sS = superBalance, sO = outsideBalance;
+        let sS = superBalance, sO = outsideStart;
         for (let age = currentAge; age <= 100; age++) {
           if (canFullyRetireAt(age, sS, sO)) return age;
-          const purchase = purchaseRealAtAge(age);
-          if (purchase > 0) sO = Math.max(0, sO - grossUp(purchase));
+          sO = clamp(draw(sO, purchaseRealAtAge(age)));
           const c = calcYearContribs(salaryAtAge(age), sg, voluntarySuper, cap);
           sS = sS * (1 + realRetSuper) + c.netSuperContrib;
-          sO = sO * (1 + realRetOut) + annualOutsideSaving + c.excessToOutside;
+          sO = saveYear(sO, c);
         }
         return null;
       };
@@ -1437,16 +1479,16 @@
         }
 
         const proj = [];
-        let pSuper = superBalance, pOutside = outsideBalance;
+        let pSuper = superBalance, pOutside = outsideStart;
         // First age where spending (or a purchase) couldn't be funded. Pre-preservation
         // super is locked, so an empty outside-super balance means the plan has failed.
         let depletedAge = null;
         const markShort = (age) => { if (depletedAge == null) depletedAge = age; };
         // Spend `net` from outside-super (CGT grossed up). Flags any shortfall.
         const drawOutside = (age, net) => {
-          const gross = grossUp(net);
-          if (gross > pOutside + 1) markShort(age);
-          pOutside = Math.max(0, pOutside - gross);
+          const after = draw(pOutside, net);
+          if (after.inv < -1) markShort(age);
+          pOutside = clamp(after);
         };
         // Post-preservation: draw from super first (tax-free), the rest from outside.
         const drawSuperThenOutside = (age, net) => {
@@ -1460,8 +1502,9 @@
             age,
             year: currentYear + (age - currentAge),
             super: Math.round(pSuper),
-            outside: Math.round(pOutside),
-            total: Math.round(pSuper + pOutside),
+            outside: Math.round(pOutside.inv),
+            cash: Math.round(pOutside.cash),
+            total: Math.round(pSuper + tot(pOutside)),
           });
           if (age < maxAge) {
             // Purchase at this age — outside (pre-pres, grossed-up for CGT) or super (post-pres, tax-free)
@@ -1473,23 +1516,23 @@
             if (downshiftAge != null && age >= downshiftAge && age < targetRetireAge) {
               // Coast/Barista phase: SG flows in, outside funds spending gap (grossed up)
               pSuper = pSuper * (1 + realRetSuper) + downshiftSGNet;
-              pOutside = pOutside * (1 + realRetOut);
+              pOutside = grow(pOutside);
               drawOutside(age, downshiftGapAt(age));
             } else if (age < targetRetireAge) {
               // Full-time saving phase
               const c = calcYearContribs(salaryAtAge(age), sg, voluntarySuper, cap);
               pSuper = pSuper * (1 + realRetSuper) + c.netSuperContrib;
-              pOutside = pOutside * (1 + realRetOut) + annualOutsideSaving + c.excessToOutside;
+              pOutside = saveYear(pOutside, c);
             } else if (age < preservationAge) {
               // Retired, pre-preservation: drawdown from outside (grossed up for CGT)
               pSuper = pSuper * (1 + realRetSuper);
-              pOutside = pOutside * (1 + realRetOut);
+              pOutside = grow(pOutside);
               drawOutside(age, annualSpending + mortAt(age));
             } else {
               // Post-preservation: drawdown from super (pension phase, tax-free);
               // once super is exhausted the remainder comes from outside-super.
               pSuper = pSuper * (1 + realRetSuperPension);
-              pOutside = pOutside * (1 + realRetOut);
+              pOutside = grow(pOutside);
               drawSuperThenOutside(age, annualSpending + mortAt(age));
             }
           }
@@ -1535,7 +1578,7 @@
       const requiredPortfolioForCoast = (retireAge, age) => {
         // Solve: a portfolio with current super:outside ratio that just satisfies canCoastAt
         // For display only — use total assets at the coast age
-        const sumNow = superBalance + outsideBalance;
+        const sumNow = superBalance + tot(outsideStart);
         if (sumNow === 0) return null;
         // Use the projection to find total at coast age
         const e = projection.find(d => d.age === age);
@@ -1549,22 +1592,20 @@
       let baristaPortfolioAtDownshift = 0;
       let baristaPortfolioAtRetire = 0;
       if (baristaAge != null) {
-        let s = superBalance, o = outsideBalance;
+        let s = superBalance, o = outsideStart;
         for (let age = currentAge; age < baristaAge; age++) {
-          const purchase = purchaseRealAtAge(age);
-          if (purchase > 0) o = Math.max(0, o - grossUp(purchase));
+          o = clamp(draw(o, purchaseRealAtAge(age)));
           const c = calcYearContribs(salaryAtAge(age), sg, voluntarySuper, cap);
           s = s * (1 + realRetSuper) + c.netSuperContrib;
-          o = o * (1 + realRetOut) + annualOutsideSaving + c.excessToOutside;
+          o = saveYear(o, c);
         }
-        baristaPortfolioAtDownshift = s + o;
+        baristaPortfolioAtDownshift = s + tot(o);
         for (let age = baristaAge; age < targetRetireAge; age++) {
-          const purchase = purchaseRealAtAge(age);
-          if (purchase > 0) o = Math.max(0, o - grossUp(purchase));
+          o = clamp(draw(o, purchaseRealAtAge(age)));
           s = s * (1 + realRetSuper) + baristaSGContrib.netSuperContrib;
-          o = Math.max(0, o * (1 + realRetOut) - grossUp(baristaGapAt(age)));
+          o = clamp(draw(grow(o), baristaGapAt(age)));
         }
-        baristaPortfolioAtRetire = s + o;
+        baristaPortfolioAtRetire = s + tot(o);
       }
       const baristaGapNote = baristaSpendingGap > 0
         ? `Barista net (${fmt(baristaNetIncome)}) leaves a ${fmt(baristaSpendingGap)}/yr gap drawn from outside-super.`
@@ -1608,7 +1649,7 @@
         explanation: fullFireAge == null
           ? `Full FIRE not reached by 100. Increase saving, reduce spending, or revise return assumptions.`
           : fullFireAge <= currentAge
-            ? `${fmt(superBalance + outsideBalance)} already exceeds inflation-adjusted FIRE number of ${fmt(fireNumber)}.`
+            ? `${fmt(superBalance + tot(outsideStart))} already exceeds inflation-adjusted FIRE number of ${fmt(fireNumber)}.`
             : `Portfolio reaches ${fmt(fullFireProjected)} by age ${fullFireAge}, exceeding inflation-adjusted FIRE number of ${fmt(fireNumber)}.`,
       });
 
@@ -1616,6 +1657,7 @@
         fireNumber,
         realRetOut: realRetOut * 100,
         realRetSuper: realRetSuper * 100,
+        realRetCash: realRetCash * 100,
         coastRetire, barista, fullFire,
         coastDownshiftAge: effectiveCoastStart,
         coastProjectedAtRetire,

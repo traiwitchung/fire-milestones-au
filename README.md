@@ -6,7 +6,7 @@ Offline-first PWA for personal money planning, tuned for Australian super and ta
 - **Budget** — monthly budget (weekly / fortnightly / yearly amounts converted to per month) and where the surplus goes
 - **Net worth** — monthly balance check-ins, net-worth history, emergency-fund ladder, and "Send to FIRE"
 - **Home loan** — day-by-day loan simulation with offset and extra repayments; sends its payoff age to FIRE
-- **FIRE** — Coast / Barista / Full FIRE milestones with AU super rules, bridge years and the mortgage included
+- **FIRE** — Coast / Barista / Full FIRE milestones with AU super rules, bridge years and the mortgage included; cash / offset is its own pool (grows at the mortgage rate, spent first in the bridge, no CGT)
 
 Pure static HTML/JS — React via CDN, no build step, no backend. Data stays on your device.
 

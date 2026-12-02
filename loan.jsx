@@ -399,7 +399,8 @@
       const repayMonthly = main.repay * (LOAN_PERIODS[loan.freq] || 12) / 12 + extraMonthly;
       const yearsLeft = main.payoffISO ? Math.max(0, (parseISO(main.payoffISO) - parseISO(todayISO())) / (365.25 * 86400000)) : null;
       const payoffAge = yearsLeft != null ? num(fire.currentAge) + Math.ceil(yearsLeft - 1e-6) : null;
-      const fireSynced = Math.round(num(fire.mortgageRepayment)) === Math.round(repayMonthly) && num(fire.mortgagePayoffAge) === payoffAge;
+      const fireSynced = Math.round(num(fire.mortgageRepayment)) === Math.round(repayMonthly) && num(fire.mortgagePayoffAge) === payoffAge
+        && num(fire.cashRate) === num(loan.ratePct);
       const fireHasMortgage = num(fire.mortgageRepayment) > 0 && num(fire.mortgagePayoffAge) > num(fire.currentAge);
       return { startISO, termMonths, main, comp, extraMonthly, repayMonthly, payoffAge, fireSynced, fireHasMortgage };
     }
@@ -645,11 +646,11 @@
                       <div style={{ fontSize: 12, color: T.textMid, marginTop: 6, lineHeight: 1.5 }}>
                         FIRE will add <strong style={{ ...mono, color: T.text }}>{fmtFull(repayMonthly)}/mo</strong> of repayments
                         {extraMonthly > 0 ? " (incl. recurring extra repayments)" : ""} to your spending until age {payoffAge}. Repayments are fixed
-                        in dollars, so FIRE shrinks them with inflation in today's $.
+                        in dollars, so FIRE shrinks them with inflation in today's $. Your offset cash is counted in FIRE as cash earning {num(loan.ratePct)}% (the interest it saves).
                       </div>
                       <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 12, flexWrap: "wrap" }}>
                         <Button primary disabled={fireSynced}
-                          onClick={() => writeFire({ mortgageRepayment: Math.round(repayMonthly), mortgagePayoffAge: payoffAge }, `FIRE now models ${fmtFull(repayMonthly)}/mo until age ${payoffAge}.`)}>
+                          onClick={() => writeFire({ mortgageRepayment: Math.round(repayMonthly), mortgagePayoffAge: payoffAge, cashRate: num(loan.ratePct) }, `FIRE now models ${fmtFull(repayMonthly)}/mo until age ${payoffAge}; cash/offset earns ${num(loan.ratePct)}%.`)}>
                           {fireSynced ? "FIRE is up to date" : "Update FIRE"}
                         </Button>
                         {fireHasMortgage && (
